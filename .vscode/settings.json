@@ -1,0 +1,14 @@
+{
+    "sqltools.connections": [
+        {
+            "ssh": "Disabled",
+            "previewLimit": 50,
+            "server": "localhost",
+            "port": 5432,
+            "driver": "PostgreSQL",
+            "name": "Vin Andris",
+            "database": "parch_and_posey_db",
+            "username": "postgres"
+        }
+    ]
+}
