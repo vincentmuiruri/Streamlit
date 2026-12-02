@@ -205,7 +205,7 @@ SELECT  account_id,
 FROM    orders
 WINDOW  w AS (PARTITION BY account_id ORDER BY occurred_at, id);
 
---(d) Picking the edges of a window: FIRST_VALUE() and LAST_VALUE()
+--(d) Picking the edges of a window: FIRST_VALUE() OVER() and LAST_VALUE() OVER()
 SELECT  account_id,
         occurred_at,
         total_amt_usd,
@@ -228,3 +228,66 @@ SELECT  id,
 FROM    orders
 WINDOW  w AS (ORDER BY total_amt_usd)
 ORDER BY total_amt_usd;
+
+
+--------------------------------------------------------
+-- INDEXING
+--------------------------------------------------------
+
+-- (a) See the indexes that already exist (primary keys create one automatically)
+SELECT indexname, indexdef
+FROM   pg_indexes
+WHERE  tablename IN ('orders', 'accounts', 'web_events');
+
+-- (b) BEFORE: no index on orders.account_id -> expect "Seq Scan" on orders
+EXPLAIN ANALYZE
+SELECT id, occurred_at, total_amt_usd
+FROM   orders
+WHERE  account_id = 1001;
+
+-- (c) Create a B-tree index on the foreign key used in filters and JOINs
+CREATE INDEX IF NOT EXISTS idx_orders_account_id ON orders (account_id);
+ANALYZE orders;   -- refresh planner statistics
+
+-- (d) AFTER: same query -> expect "Index Scan" / "Bitmap Index Scan" and a lower cost
+EXPLAIN ANALYZE
+SELECT id, occurred_at, total_amt_usd
+FROM   orders
+WHERE  account_id = 1001;
+
+-- (e) Composite index: equality column first, then the range/sort column
+CREATE INDEX IF NOT EXISTS idx_orders_account_occurred
+    ON orders (account_id, occurred_at DESC);
+
+EXPLAIN ANALYZE
+SELECT id, occurred_at, total_amt_usd
+FROM   orders
+WHERE  account_id = 1001
+ORDER BY occurred_at DESC
+LIMIT 5;                      -- the index returns rows already sorted, no Sort step
+
+-- (f) Partial index: only index the rows you actually query (smaller + faster)
+CREATE INDEX IF NOT EXISTS idx_orders_large
+    ON orders (total_amt_usd)
+    WHERE total_amt_usd >= 5000;
+
+EXPLAIN ANALYZE
+SELECT id, total_amt_usd FROM orders WHERE total_amt_usd >= 5000;
+
+-- (g) Expression index: makes case-insensitive searches indexable
+CREATE INDEX IF NOT EXISTS idx_accounts_lower_name ON accounts (LOWER(name));
+
+EXPLAIN ANALYZE
+SELECT * FROM accounts WHERE LOWER(name) = 'walmart';
+
+-- (h) A leading wildcard (LIKE '%A%') can NOT use a B-tree index -> still a Seq Scan
+EXPLAIN ANALYZE
+SELECT * FROM accounts WHERE name LIKE '%A%';
+
+-- (i) Index size, and cleanup
+SELECT indexrelname, pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM   pg_stat_user_indexes
+WHERE  relname = 'orders';
+
+-- DROP INDEX IF EXISTS idx_orders_account_id, idx_orders_account_occurred,
+--                      idx_orders_large, idx_accounts_lower_name;
